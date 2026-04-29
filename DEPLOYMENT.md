@@ -105,7 +105,7 @@ Good for simple deployments with a web interface.
 ### Build Failures
 
 **Issue**: Installation of metatrain from GitHub fails
-- **Solution**: Ensure the `adaptive-cutoff` branch exists and is public
+- **Solution**: Ensure the `adaptive_stats` branch exists and is public
 - Check that all dependencies are available for your Python version
 
 **Issue**: PyTorch installation fails

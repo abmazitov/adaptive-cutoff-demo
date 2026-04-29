@@ -8,8 +8,8 @@ This dashboard provides an interactive visualization of adaptive cutoff mechanis
 
 - Adjust the number of atoms in a configuration
 - Control the position of special atoms
-- Choose between Gaussian and Exponential weight functions
-- Tune parameters like max neighbors, width, and beta
+- Tune the target neighbor count, smooth cutoff width, Gaussian weight width, and probe spacing
+- Reduce the host neighbor-list cutoff to inspect metatrain's smooth taper behavior
 - Visualize how adaptive cutoffs change based on atomic configurations
 
 ## Installation
@@ -29,7 +29,7 @@ pip install -e .
 
 ### Requirements
 
-This package depends on the `adaptive-cutoff` branch of the `metatrain` package from GitHub. The installation is handled automatically. 
+This package depends on the `adaptive_stats` branch of the `metatrain` package from GitHub. The installation is handled automatically.
 
 ## Usage
 
@@ -88,9 +88,10 @@ For deployment, you can set:
 ## Features
 
 - **Interactive Controls**: Adjust parameters in real-time
-- **Multiple Weight Functions**: Choose between Gaussian and Exponential approaches
+- **Current metatrain Adaptive Cutoff**: Uses metatrain's Gaussian selection weights with adaptive-width support
 - **Atomic Visualization**: See the 2D configuration of atoms and adaptive cutoff radius
 - **Effective Neighbors Plot**: Visualize how the number of effective neighbors changes with cutoff distance
+- **Host Cutoff Taper**: Reduce the host neighbor-list cutoff while keeping the adaptive probe grid fixed
 
 ## Development
 
@@ -113,7 +114,7 @@ adaptive-cutoff-demo/
 - numpy: Numerical computing
 - plotly: Interactive plotting
 - torch: PyTorch for tensor operations
-- metatrain: Main package (from GitHub adaptive-cutoff branch)
+- metatrain: Main package (from GitHub `adaptive_stats` branch)
 
 ## License
 

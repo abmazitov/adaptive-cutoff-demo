@@ -21,8 +21,12 @@ from .utils import (
 
 # Global configuration
 GLOBAL_CUTOFF = 7.0
-CUTOFF_WIDTH = 1.0
-options = NeighborListOptions(cutoff=GLOBAL_CUTOFF, full_list=True, strict=True)
+SPECIAL_ATOM_INDEX = -1
+
+
+def make_neighbor_options(cutoff: float) -> NeighborListOptions:
+    """Create host neighbor-list options for the current cutoff."""
+    return NeighborListOptions(cutoff=cutoff, full_list=True, strict=True)
 
 
 # Initialize Dash app
@@ -70,18 +74,7 @@ app.layout = dbc.Container(
                             updatemode="drag",
                         ),
                         html.Br(),
-                        html.Label("Weight Function:"),
-                        dcc.RadioItems(
-                            id="weight-function",
-                            options=[
-                                {"label": " Gaussian", "value": "gaussian"},
-                                {"label": " Exponential", "value": "exponential"},
-                            ],
-                            value="gaussian",
-                            inline=True,
-                        ),
-                        html.Br(),
-                        html.Label("Max Number of Neighbors:"),
+                        html.Label("Target Number of Neighbors:"),
                         dcc.Slider(
                             id="max-neighbors-slider",
                             min=0.5,
@@ -93,46 +86,50 @@ app.layout = dbc.Container(
                             updatemode="drag",
                         ),
                         html.Br(),
-                        html.Label("Width:"),
+                        html.Label("Smooth Cutoff Width:"),
                         dcc.Slider(
-                            id="width-slider",
+                            id="cutoff-width-slider",
                             min=0.1,
                             max=2.0,
                             step=0.1,
-                            value=0.5,
+                            value=1.0,
                             marks={i * 0.5: str(i * 0.5) for i in range(0, 5)},
                             tooltip={"placement": "bottom", "always_visible": True},
                             updatemode="drag",
                         ),
                         html.Br(),
-                        html.Div(
-                            id="beta-container",
-                            children=[
-                                html.Label("Beta (Exponential only):"),
-                                dcc.Slider(
-                                    id="beta-slider",
-                                    min=0.1,
-                                    max=5.0,
-                                    step=0.1,
-                                    value=1.0,
-                                    marks={i: str(i) for i in range(0, 6)},
-                                    tooltip={
-                                        "placement": "bottom",
-                                        "always_visible": True,
-                                    },
-                                    updatemode="drag",
-                                ),
-                            ],
+                        html.Label("Gaussian Weight Width (0 = adaptive):"),
+                        dcc.Slider(
+                            id="weight-width-slider",
+                            min=0.0,
+                            max=3.0,
+                            step=0.1,
+                            value=0.0,
+                            marks={0: "auto", 1: "1", 2: "2", 3: "3"},
+                            tooltip={"placement": "bottom", "always_visible": True},
+                            updatemode="drag",
                         ),
                         html.Br(),
-                        html.Label("Probe Cutoff Step Size:"),
+                        html.Label("Probe Cutoff Spacing:"),
                         dcc.Slider(
-                            id="step-size-slider",
+                            id="probe-spacing-slider",
                             min=0.01,
                             max=1.0,
                             step=0.01,
                             value=0.1,
                             marks={i * 0.2: str(i * 0.2) for i in range(0, 6)},
+                            tooltip={"placement": "bottom", "always_visible": True},
+                            updatemode="drag",
+                        ),
+                        html.Br(),
+                        html.Label("Host Neighbor-List Cutoff:"),
+                        dcc.Slider(
+                            id="host-cutoff-slider",
+                            min=1.0,
+                            max=GLOBAL_CUTOFF,
+                            step=0.1,
+                            value=GLOBAL_CUTOFF,
+                            marks={i: str(i) for i in range(1, int(GLOBAL_CUTOFF) + 1)},
                             tooltip={"placement": "bottom", "always_visible": True},
                             updatemode="drag",
                         ),
@@ -193,29 +190,38 @@ def regenerate_seed(n_clicks):
     Output("cutoff-curve-cache", "data"),
     [
         Input("num-atoms-slider", "value"),
-        Input("weight-function", "value"),
         Input("max-neighbors-slider", "value"),
-        Input("width-slider", "value"),
-        Input("beta-slider", "value"),
-        Input("step-size-slider", "value"),
+        Input("cutoff-width-slider", "value"),
+        Input("weight-width-slider", "value"),
+        Input("probe-spacing-slider", "value"),
+        Input("host-cutoff-slider", "value"),
         Input("random-seed", "data"),
     ],
 )
 def compute_cutoff_curve(
-    num_atoms, weight_function, max_neighbors, width, beta, step_size, seed
+    num_atoms,
+    max_neighbors,
+    cutoff_width,
+    weight_width,
+    probe_spacing,
+    host_cutoff,
+    seed,
 ):
     """Compute and cache the cutoff vs position curve."""
-    y_positions = np.linspace(0, 10, 50)
+    y_positions = np.linspace(0, 10, 101)
+    weight_width = None if weight_width == 0 else weight_width
+    options = make_neighbor_options(host_cutoff)
     cutoffs_vs_y = compute_special_atom_cutoffs_vs_position(
         num_atoms,
         y_positions,
         seed,
         options,
-        weight_function=weight_function,
-        max_num_neighbors=max_neighbors,
-        width=width,
-        beta=beta,
-        step_size=step_size,
+        special_atom_idx=SPECIAL_ATOM_INDEX,
+        num_neighbors_adaptive=max_neighbors,
+        cutoff_width=cutoff_width,
+        probe_spacing=probe_spacing,
+        weight_width=weight_width,
+        max_cutoff=GLOBAL_CUTOFF,
     )
     return {"y_positions": y_positions.tolist(), "cutoffs": cutoffs_vs_y.tolist()}
 
@@ -233,11 +239,11 @@ def compute_cutoff_curve(
     ],
     [
         State("num-atoms-slider", "value"),
-        State("weight-function", "value"),
         State("max-neighbors-slider", "value"),
-        State("width-slider", "value"),
-        State("beta-slider", "value"),
-        State("step-size-slider", "value"),
+        State("cutoff-width-slider", "value"),
+        State("weight-width-slider", "value"),
+        State("probe-spacing-slider", "value"),
+        State("host-cutoff-slider", "value"),
         State("random-seed", "data"),
     ],
 )
@@ -245,11 +251,11 @@ def update_visualization(
     special_y,
     curve_cache,
     num_atoms,
-    weight_function,
     max_neighbors,
-    width,
-    beta,
-    step_size,
+    cutoff_width,
+    weight_width,
+    probe_spacing,
+    host_cutoff,
     seed,
 ):
     """Update the visualization based on slider values."""
@@ -257,25 +263,27 @@ def update_visualization(
     # Create atomic configuration with the current seed
     atoms = create_atom_configuration(num_atoms, special_y, seed=seed)
     positions = atoms.get_positions()
+    options = make_neighbor_options(host_cutoff)
+    weight_width = None if weight_width == 0 else weight_width
 
     # Compute adaptive cutoffs for all atoms (single computation)
     all_cutoffs, eff_num_neighbors, probe_cutoffs, cutoff_weights = (
         compute_adaptive_cutoff(
             atoms,
             options,
-            weight_function=weight_function,
-            max_num_neighbors=max_neighbors,
-            width=width,
-            beta=beta,
-            step_size=step_size,
-            atom_index=0,  # For effective neighbors plot
+            num_neighbors_adaptive=max_neighbors,
+            cutoff_width=cutoff_width,
+            probe_spacing=probe_spacing,
+            weight_width=weight_width,
+            max_cutoff=GLOBAL_CUTOFF,
+            atom_index=SPECIAL_ATOM_INDEX,
             return_all_cutoffs=True,
             return_weights=True,
         )
     )
 
-    # Extract central atom cutoff
-    cutoff_value = all_cutoffs[0]
+    # Extract special atom cutoff for the diagnostics shown below.
+    cutoff_value = all_cutoffs[SPECIAL_ATOM_INDEX]
 
     # Create atom visualization
     fig_atoms = go.Figure()
@@ -286,13 +294,24 @@ def update_visualization(
         circle_x = pos[0] + cutoff * np.cos(theta)
         circle_y = pos[1] + cutoff * np.sin(theta)
 
-        # Different styling for central atom
-        if i == 0:
-            line_color = "rgba(255, 0, 0, 0.3)"
-            line_width = 2
+        # Emphasize the special atom because the curve and diagnostics track it.
+        if i == len(positions) - 1:
+            line_color = "rgba(255, 0, 0, 0.5)"
+            line_width = 3
+            trace_name = "Special Atom Cutoff"
+            show_legend = True
+            print("Special atom cutoff:", cutoff_value)
+        elif i == 0:
+            line_color = "rgba(0, 0, 255, 0.5)"
+            line_width = 3
+            trace_name = "Central Atom Cutoff"
+            show_legend = True
+            print("Central atom cutoff:", cutoff)
         else:
             line_color = "rgba(100, 100, 100, 0.2)"
             line_width = 1
+            trace_name = None
+            show_legend = False
 
         fig_atoms.add_trace(
             go.Scatter(
@@ -300,8 +319,8 @@ def update_visualization(
                 y=circle_y,
                 mode="lines",
                 line=dict(color=line_color, width=line_width, dash="dash"),
-                name="Adaptive Cutoffs" if i == 0 else None,
-                showlegend=(i == 0),
+                name=trace_name,
+                showlegend=show_legend,
                 hoverinfo="skip",
             )
         )
@@ -403,7 +422,7 @@ def update_visualization(
             mode="lines+markers",
             line=dict(color="rgba(200, 0, 200, 0.4)", width=2),
             marker=dict(color="purple", size=6, line=dict(color="white", width=1)),
-            name=f"{weight_function.capitalize()} Weights",
+            name="Gaussian Weights",
             yaxis="y2",
         )
     )
@@ -428,7 +447,7 @@ def update_visualization(
     )
 
     fig_nef.update_layout(
-        title="Effective Number of Neighbors vs Probe Cutoff",
+        title="Special Atom Effective Number of Neighbors vs Probe Cutoff",
         xaxis_title="Probe Cutoff (Å)",
         yaxis=dict(
             title="Effective Number of Neighbors",
@@ -479,14 +498,10 @@ def update_visualization(
             )
         )
 
-        # Add marker for current position
-        # Compute cutoff for current special_y position
-        current_cutoff = np.interp(special_y, y_positions, cutoffs_vs_y)
-
         fig_cutoff_pos.add_trace(
             go.Scatter(
                 x=[special_y],
-                y=[current_cutoff],
+                y=[cutoff_value],
                 mode="markers",
                 marker=dict(
                     size=12,
@@ -527,14 +542,14 @@ def update_visualization(
                     html.Strong("Special atom position: "),
                     f"[0.0, {special_y:.1f}, 0.0]",
                     html.Br(),
-                    html.Strong("Weight function: "),
-                    weight_function.capitalize(),
-                    html.Br(),
                     html.Strong("Adaptive cutoff: "),
                     f"{cutoff_value:.3f} Å",
                     html.Br(),
-                    html.Strong("Max neighbors: "),
+                    html.Strong("Target neighbors: "),
                     f"{max_neighbors}",
+                    html.Br(),
+                    html.Strong("Host neighbor-list cutoff: "),
+                    f"{host_cutoff:.1f} Å",
                 ]
             ),
         ]

@@ -18,7 +18,7 @@ dependencies = [
     "numpy",
     "plotly",
     "torch",
-    "metatrain @ git+https://github.com/metatensor/metatrain.git@adaptive-cutoff",
+    "metatrain @ git+https://github.com/metatensor/metatrain.git@adaptive_stats",
 ]
 
 [project.urls]
