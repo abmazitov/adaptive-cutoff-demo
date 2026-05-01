@@ -216,7 +216,7 @@ def compute_cutoff_curve(
         y_positions,
         seed,
         options,
-        special_atom_idx=SPECIAL_ATOM_INDEX,
+        special_atom_idx=0, #SPECIAL_ATOM_INDEX,
         num_neighbors_adaptive=max_neighbors,
         cutoff_width=cutoff_width,
         probe_spacing=probe_spacing,
@@ -276,14 +276,14 @@ def update_visualization(
             probe_spacing=probe_spacing,
             weight_width=weight_width,
             max_cutoff=GLOBAL_CUTOFF,
-            atom_index=SPECIAL_ATOM_INDEX,
+            atom_index=0, #SPECIAL_ATOM_INDEX,
             return_all_cutoffs=True,
             return_weights=True,
         )
     )
 
     # Extract special atom cutoff for the diagnostics shown below.
-    cutoff_value = all_cutoffs[SPECIAL_ATOM_INDEX]
+    cutoff_value = all_cutoffs[0] #SPECIAL_ATOM_INDEX]
 
     # Create atom visualization
     fig_atoms = go.Figure()
@@ -298,7 +298,7 @@ def update_visualization(
         if i == len(positions) - 1:
             line_color = "rgba(255, 0, 0, 0.5)"
             line_width = 3
-            trace_name = "Special Atom Cutoff"
+            trace_name = "C Atom Cutoff"
             show_legend = True
             print("Special atom cutoff:", cutoff_value)
         elif i == 0:
@@ -447,7 +447,7 @@ def update_visualization(
     )
 
     fig_nef.update_layout(
-        title="Special Atom Effective Number of Neighbors vs Probe Cutoff",
+        title="Central Atom Effective Number of Neighbors vs Probe Cutoff",
         xaxis_title="Probe Cutoff (Å)",
         yaxis=dict(
             title="Effective Number of Neighbors",
@@ -515,7 +515,7 @@ def update_visualization(
         )
 
         fig_cutoff_pos.update_layout(
-            title="Special Atom Cutoff vs Y Position",
+            title="Central Atom Cutoff vs Special atom Y Position",
             xaxis_title="Y Position (Å)",
             yaxis_title="Adaptive Cutoff (Å)",
             showlegend=True,
