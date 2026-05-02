@@ -15,13 +15,14 @@ from metatomic.torch import NeighborListOptions
 from .utils import (
     compute_adaptive_cutoff,
     create_atom_configuration,
-    compute_special_atom_cutoffs_vs_position,
+    compute_atom_cutoffs_vs_position,
 )
 
 
 # Global configuration
 GLOBAL_CUTOFF = 7.0
 SPECIAL_ATOM_INDEX = -1
+CENTRAL_ATOM_INDEX = 0
 
 
 def make_neighbor_options(cutoff: float) -> NeighborListOptions:
@@ -154,6 +155,24 @@ app.layout = dbc.Container(
                         dbc.Row(
                             [
                                 dbc.Col(
+                                    dcc.Graph(
+                                        id="nef-plot-central",
+                                        style={"height": "400px"},
+                                    ),
+                                    width=6,
+                                ),
+                                dbc.Col(
+                                    dcc.Graph(
+                                        id="cutoff-vs-position-central",
+                                        style={"height": "400px"},
+                                    ),
+                                    width=6,
+                                ),
+                            ]
+                        ),
+                        dbc.Row(
+                            [
+                                dbc.Col(
                                     dcc.Graph(id="nef-plot", style={"height": "400px"}),
                                     width=6,
                                 ),
@@ -211,19 +230,176 @@ def compute_cutoff_curve(
     y_positions = np.linspace(0, 10, 101)
     weight_width = None if weight_width == 0 else weight_width
     options = make_neighbor_options(host_cutoff)
-    cutoffs_vs_y = compute_special_atom_cutoffs_vs_position(
+    cutoffs_by_atom = compute_atom_cutoffs_vs_position(
         num_atoms,
         y_positions,
         seed,
         options,
-        special_atom_idx=SPECIAL_ATOM_INDEX,
+        atom_indices=(CENTRAL_ATOM_INDEX, SPECIAL_ATOM_INDEX),
         num_neighbors_adaptive=max_neighbors,
         cutoff_width=cutoff_width,
         probe_spacing=probe_spacing,
         weight_width=weight_width,
         max_cutoff=GLOBAL_CUTOFF,
     )
-    return {"y_positions": y_positions.tolist(), "cutoffs": cutoffs_vs_y.tolist()}
+    return {
+        "y_positions": y_positions.tolist(),
+        "cutoffs_special": cutoffs_by_atom[SPECIAL_ATOM_INDEX].tolist(),
+        "cutoffs_central": cutoffs_by_atom[CENTRAL_ATOM_INDEX].tolist(),
+    }
+
+
+def make_nef_figure(
+    probe_cutoffs,
+    eff_num_neighbors,
+    cutoff_weights,
+    cutoff_value,
+    max_neighbors,
+    title,
+):
+    """Build the effective-num-neighbors-vs-probe-cutoff figure with overlay."""
+    fig = go.Figure()
+
+    # Cubic baseline matches the one used in get_gaussian_cutoff_weights.
+    x = np.linspace(0, 1, len(probe_cutoffs))
+    baseline = max_neighbors * x**3
+    eff_plus_baseline = eff_num_neighbors + baseline
+
+    fig.add_trace(
+        go.Scatter(
+            x=probe_cutoffs,
+            y=eff_num_neighbors,
+            mode="lines+markers",
+            line=dict(color="rgba(0, 100, 0, 0.4)", width=2),
+            marker=dict(color="darkgreen", size=8, line=dict(color="white", width=1)),
+            name="Effective # Neighbors",
+            yaxis="y",
+        )
+    )
+
+    fig.add_trace(
+        go.Scatter(
+            x=probe_cutoffs,
+            y=eff_plus_baseline,
+            mode="lines+markers",
+            line=dict(color="rgba(200, 100, 0, 0.5)", width=2, dash="dot"),
+            marker=dict(color="darkorange", size=6, line=dict(color="white", width=1)),
+            name="Eff. # Neighbors + cubic baseline",
+            yaxis="y",
+        )
+    )
+
+    fig.add_trace(
+        go.Scatter(
+            x=probe_cutoffs,
+            y=cutoff_weights,
+            mode="lines+markers",
+            line=dict(color="rgba(200, 0, 200, 0.4)", width=2),
+            marker=dict(color="purple", size=6, line=dict(color="white", width=1)),
+            name="Gaussian Weights",
+            yaxis="y2",
+        )
+    )
+
+    fig.add_hline(
+        y=max_neighbors,
+        line_dash="dash",
+        line_color="red",
+        annotation_text=f"Max N = {max_neighbors}",
+        annotation_position="left",
+        annotation=dict(xanchor="left", x=0.02, y=max_neighbors + 0.3),
+    )
+
+    fig.add_vline(
+        x=cutoff_value,
+        line_dash="dot",
+        line_color="blue",
+        annotation_text=f"Adaptive Cutoff = {cutoff_value:.2f} Å",
+        annotation_position="top",
+    )
+
+    weights_max = float(max(cutoff_weights)) if len(cutoff_weights) else 1.0
+    if weights_max <= 0:
+        weights_max = 1.0
+
+    fig.update_layout(
+        title=title,
+        xaxis_title="Probe Cutoff (Å)",
+        yaxis=dict(title="Effective Number of Neighbors", side="left"),
+        yaxis2=dict(
+            title="Cutoff Weights",
+            side="right",
+            overlaying="y",
+            range=[0, weights_max * 1.1],
+        ),
+        showlegend=True,
+        legend=dict(
+            x=0.02,
+            y=0.98,
+            xanchor="left",
+            yanchor="top",
+            bgcolor="rgba(255, 255, 255, 0.8)",
+        ),
+        plot_bgcolor="rgba(240, 240, 240, 0.5)",
+        height=400,
+    )
+    return fig
+
+
+def make_cutoff_vs_y_figure(
+    y_positions,
+    cutoffs_vs_y,
+    current_y,
+    current_cutoff,
+    title,
+    line_color,
+    marker_color,
+    marker_symbol,
+    marker_outline,
+):
+    """Build a cutoff-vs-y-position figure for one atom."""
+    fig = go.Figure()
+    fig.add_trace(
+        go.Scatter(
+            x=y_positions,
+            y=cutoffs_vs_y,
+            mode="lines+markers",
+            line=dict(color=line_color, width=2),
+            marker=dict(color=marker_color, size=6, line=dict(color="white", width=1)),
+            name="Cutoff vs Y Position",
+        )
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=[current_y],
+            y=[current_cutoff],
+            mode="markers",
+            marker=dict(
+                size=12,
+                color=marker_color,
+                symbol=marker_symbol,
+                line=dict(color=marker_outline, width=2),
+            ),
+            name="Current Position",
+            hovertemplate="<b>Current Position</b><br>Y: %{x:.2f} Å<br>Cutoff: %{y:.3f} Å<extra></extra>",
+        )
+    )
+    fig.update_layout(
+        title=title,
+        xaxis_title="Special Atom Y Position (Å)",
+        yaxis_title="Adaptive Cutoff (Å)",
+        showlegend=True,
+        legend=dict(
+            x=0.02,
+            y=0.98,
+            xanchor="left",
+            yanchor="bottom",
+            bgcolor="rgba(255, 255, 255, 0.8)",
+        ),
+        plot_bgcolor="rgba(240, 240, 240, 0.5)",
+        height=400,
+    )
+    return fig
 
 
 @app.callback(
@@ -231,6 +407,8 @@ def compute_cutoff_curve(
         Output("atom-visualization", "figure"),
         Output("nef-plot", "figure"),
         Output("cutoff-vs-position", "figure"),
+        Output("nef-plot-central", "figure"),
+        Output("cutoff-vs-position-central", "figure"),
         Output("cutoff-info", "children"),
     ],
     [
@@ -266,7 +444,7 @@ def update_visualization(
     options = make_neighbor_options(host_cutoff)
     weight_width = None if weight_width == 0 else weight_width
 
-    # Compute adaptive cutoffs for all atoms (single computation)
+    # Compute adaptive cutoffs + per-probe data for the special atom.
     all_cutoffs, eff_num_neighbors, probe_cutoffs, cutoff_weights = (
         compute_adaptive_cutoff(
             atoms,
@@ -282,8 +460,22 @@ def update_visualization(
         )
     )
 
-    # Extract special atom cutoff for the diagnostics shown below.
+    # Per-probe data for the central atom (cutoffs are identical across atoms).
+    _, eff_num_neighbors_central, _, cutoff_weights_central = compute_adaptive_cutoff(
+        atoms,
+        options,
+        num_neighbors_adaptive=max_neighbors,
+        cutoff_width=cutoff_width,
+        probe_spacing=probe_spacing,
+        weight_width=weight_width,
+        max_cutoff=GLOBAL_CUTOFF,
+        atom_index=CENTRAL_ATOM_INDEX,
+        return_all_cutoffs=True,
+        return_weights=True,
+    )
+
     cutoff_value = all_cutoffs[SPECIAL_ATOM_INDEX]
+    cutoff_value_central = all_cutoffs[CENTRAL_ATOM_INDEX]
 
     # Create atom visualization
     fig_atoms = go.Figure()
@@ -398,136 +590,64 @@ def update_visualization(
         height=500,
     )
 
-    # Create effective number of neighbors plot with dual y-axis
-    fig_nef = go.Figure()
-
-    # Primary y-axis: Effective number of neighbors
-    fig_nef.add_trace(
-        go.Scatter(
-            x=probe_cutoffs,
-            y=eff_num_neighbors,
-            mode="lines+markers",
-            line=dict(color="rgba(0, 100, 0, 0.4)", width=2),
-            marker=dict(color="darkgreen", size=8, line=dict(color="white", width=1)),
-            name="Effective # Neighbors",
-            yaxis="y",
-        )
-    )
-
-    # Secondary y-axis: Cutoff weights
-    fig_nef.add_trace(
-        go.Scatter(
-            x=probe_cutoffs,
-            y=cutoff_weights,
-            mode="lines+markers",
-            line=dict(color="rgba(200, 0, 200, 0.4)", width=2),
-            marker=dict(color="purple", size=6, line=dict(color="white", width=1)),
-            name="Gaussian Weights",
-            yaxis="y2",
-        )
-    )
-
-    # Add horizontal line for max_neighbors
-    fig_nef.add_hline(
-        y=max_neighbors,
-        line_dash="dash",
-        line_color="red",
-        annotation_text=f"Max N = {max_neighbors}",
-        annotation_position="left",
-        annotation=dict(xanchor="left", x=0.02, y=max_neighbors + 0.3),
-    )
-
-    # Add vertical line for adaptive cutoff
-    fig_nef.add_vline(
-        x=cutoff_value,
-        line_dash="dot",
-        line_color="blue",
-        annotation_text=f"Adaptive Cutoff = {cutoff_value:.2f} Å",
-        annotation_position="top",
-    )
-
-    fig_nef.update_layout(
+    fig_nef = make_nef_figure(
+        probe_cutoffs,
+        eff_num_neighbors,
+        cutoff_weights,
+        cutoff_value,
+        max_neighbors,
         title="Special Atom Effective Number of Neighbors vs Probe Cutoff",
-        xaxis_title="Probe Cutoff (Å)",
-        yaxis=dict(
-            title="Effective Number of Neighbors",
-            side="left",
-        ),
-        yaxis2=dict(
-            title="Cutoff Weights",
-            side="right",
-            overlaying="y",
-            range=[0, max(cutoff_weights) * 1.1],
-        ),
-        showlegend=True,
-        legend=dict(
-            x=0.02,
-            y=0.98,
-            xanchor="left",
-            yanchor="top",
-            bgcolor="rgba(255, 255, 255, 0.8)",
-        ),
-        plot_bgcolor="rgba(240, 240, 240, 0.5)",
-        height=400,
     )
 
-    # Get cached cutoff vs position curve
+    fig_nef_central = make_nef_figure(
+        probe_cutoffs,
+        eff_num_neighbors_central,
+        cutoff_weights_central,
+        cutoff_value_central,
+        max_neighbors,
+        title="Central Atom Effective Number of Neighbors vs Probe Cutoff",
+    )
+
     if curve_cache is None:
-        # Return empty figure if cache is not ready
         fig_cutoff_pos = go.Figure()
         fig_cutoff_pos.update_layout(
             title="Special Atom Cutoff vs Y Position",
-            xaxis_title="Y Position (Å)",
+            xaxis_title="Special Atom Y Position (Å)",
+            yaxis_title="Adaptive Cutoff (Å)",
+        )
+        fig_cutoff_pos_central = go.Figure()
+        fig_cutoff_pos_central.update_layout(
+            title="Central Atom Cutoff vs Special Atom Y Position",
+            xaxis_title="Special Atom Y Position (Å)",
             yaxis_title="Adaptive Cutoff (Å)",
         )
     else:
         y_positions = np.array(curve_cache["y_positions"])
-        cutoffs_vs_y = np.array(curve_cache["cutoffs"])
+        cutoffs_vs_y = np.array(curve_cache["cutoffs_special"])
+        cutoffs_vs_y_central = np.array(curve_cache["cutoffs_central"])
 
-        # Create cutoff vs position plot
-        fig_cutoff_pos = go.Figure()
-
-        fig_cutoff_pos.add_trace(
-            go.Scatter(
-                x=y_positions,
-                y=cutoffs_vs_y,
-                mode="lines+markers",
-                line=dict(color="rgba(100, 0, 200, 0.6)", width=2),
-                marker=dict(color="purple", size=6, line=dict(color="white", width=1)),
-                name="Cutoff vs Y Position",
-            )
-        )
-
-        fig_cutoff_pos.add_trace(
-            go.Scatter(
-                x=[special_y],
-                y=[cutoff_value],
-                mode="markers",
-                marker=dict(
-                    size=12,
-                    color="gold",
-                    symbol="star",
-                    line=dict(color="orange", width=2),
-                ),
-                name="Current Position",
-                hovertemplate="<b>Current Position</b><br>Y: %{x:.2f} Å<br>Cutoff: %{y:.3f} Å<extra></extra>",
-            )
-        )
-
-        fig_cutoff_pos.update_layout(
+        fig_cutoff_pos = make_cutoff_vs_y_figure(
+            y_positions,
+            cutoffs_vs_y,
+            current_y=special_y,
+            current_cutoff=cutoff_value,
             title="Special Atom Cutoff vs Y Position",
-            xaxis_title="Y Position (Å)",
-            yaxis_title="Adaptive Cutoff (Å)",
-            showlegend=True,
-            legend=dict(
-                x=0.02,
-                y=0.98,
-                xanchor="left",
-                yanchor="bottom",
-                bgcolor="rgba(255, 255, 255, 0.8)",
-            ),
-            plot_bgcolor="rgba(240, 240, 240, 0.5)",
-            height=400,
+            line_color="rgba(100, 0, 200, 0.6)",
+            marker_color="gold",
+            marker_symbol="star",
+            marker_outline="orange",
+        )
+
+        fig_cutoff_pos_central = make_cutoff_vs_y_figure(
+            y_positions,
+            cutoffs_vs_y_central,
+            current_y=special_y,
+            current_cutoff=cutoff_value_central,
+            title="Central Atom Cutoff vs Special Atom Y Position",
+            line_color="rgba(0, 0, 200, 0.6)",
+            marker_color="red",
+            marker_symbol="circle",
+            marker_outline="darkred",
         )
 
     # Info text
@@ -542,8 +662,11 @@ def update_visualization(
                     html.Strong("Special atom position: "),
                     f"[0.0, {special_y:.1f}, 0.0]",
                     html.Br(),
-                    html.Strong("Adaptive cutoff: "),
+                    html.Strong("Adaptive cutoff (special): "),
                     f"{cutoff_value:.3f} Å",
+                    html.Br(),
+                    html.Strong("Adaptive cutoff (central): "),
+                    f"{cutoff_value_central:.3f} Å",
                     html.Br(),
                     html.Strong("Target neighbors: "),
                     f"{max_neighbors}",
@@ -555,7 +678,14 @@ def update_visualization(
         ]
     )
 
-    return fig_atoms, fig_nef, fig_cutoff_pos, info_text
+    return (
+        fig_atoms,
+        fig_nef,
+        fig_cutoff_pos,
+        fig_nef_central,
+        fig_cutoff_pos_central,
+        info_text,
+    )
 
 
 def main():

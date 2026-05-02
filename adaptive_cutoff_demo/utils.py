@@ -109,28 +109,42 @@ def compute_special_atom_cutoffs_vs_position(
     weight_width: Optional[float] = None,
     max_cutoff: Optional[float] = None,
 ):
-    """Compute adaptive cutoff for special atom at different y positions.
+    """Compute adaptive cutoff for special atom at different y positions."""
+    return compute_atom_cutoffs_vs_position(
+        num_atoms,
+        y_positions,
+        seed,
+        options,
+        atom_indices=(special_atom_idx,),
+        num_neighbors_adaptive=num_neighbors_adaptive,
+        cutoff_width=cutoff_width,
+        probe_spacing=probe_spacing,
+        weight_width=weight_width,
+        max_cutoff=max_cutoff,
+    )[special_atom_idx]
 
-    Args:
-        num_atoms: Number of random atoms
-        y_positions: Array of y positions to compute cutoff for
-        seed: Random seed for atom positions
-        options: Neighbor list options
-        num_neighbors_adaptive: Target number of neighbors
-        cutoff_width: Width of the smooth cutoff taper
-        probe_spacing: Step size for probe cutoff grid
-        weight_width: Width of the Gaussian selection weights. If None, use the
-            adaptive width from metatrain.
-        max_cutoff: Upper bound for the adaptive probe grid
 
-    Returns:
-        Array of cutoff values corresponding to each y position
+def compute_atom_cutoffs_vs_position(
+    num_atoms: int,
+    y_positions: np.ndarray,
+    seed: int,
+    options: NeighborListOptions,
+    atom_indices=(-1,),
+    num_neighbors_adaptive: float = 2.0,
+    cutoff_width: float = 1.0,
+    probe_spacing: float = 0.1,
+    weight_width: Optional[float] = None,
+    max_cutoff: Optional[float] = None,
+):
+    """Compute adaptive cutoffs at different y positions for several atoms.
+
+    Returns a dict mapping each requested atom index to an array of cutoff
+    values, one per y position.
     """
-    cutoffs = []
+    cutoffs = {idx: [] for idx in atom_indices}
     for y_pos in y_positions:
         atoms = create_atom_configuration(num_atoms, y_pos, seed=seed)
-        # Special atom is at index -1 (last atom)
-        cutoff, _, _ = compute_adaptive_cutoff(
+        all_cutoffs, _, _ = compute_adaptive_cutoff(
             atoms,
             options,
             num_neighbors_adaptive=num_neighbors_adaptive,
@@ -138,10 +152,11 @@ def compute_special_atom_cutoffs_vs_position(
             probe_spacing=probe_spacing,
             weight_width=weight_width,
             max_cutoff=max_cutoff,
-            atom_index=special_atom_idx,
+            return_all_cutoffs=True,
         )
-        cutoffs.append(cutoff)
-    return np.array(cutoffs)
+        for idx in atom_indices:
+            cutoffs[idx].append(float(all_cutoffs[idx]))
+    return {idx: np.array(v) for idx, v in cutoffs.items()}
 
 
 def create_atom_configuration(num_atoms: int, special_atom_y: float, seed: int = 42):
