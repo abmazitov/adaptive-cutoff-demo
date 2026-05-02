@@ -7,6 +7,7 @@ from metatrain.pet.modules.structures import concatenate_structures
 from metatrain.pet.modules.adaptive_cutoff import (
     get_effective_num_neighbors,
     get_gaussian_cutoff_weights,
+    get_adaptive_cutoffs
 )
 from metatrain.utils.neighbor_lists import get_system_with_neighbor_lists
 

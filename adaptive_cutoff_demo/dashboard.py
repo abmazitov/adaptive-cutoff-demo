@@ -12,7 +12,9 @@ import numpy as np
 import plotly.graph_objects as go
 from dash import Dash, Input, Output, State, dcc, html
 from metatomic.torch import NeighborListOptions
+from metatrain.pet.modules.adaptive_cutoff import get_adaptive_cutoffs
 from .utils import (
+    atoms_to_tensors,
     compute_adaptive_cutoff,
     create_atom_configuration,
     compute_special_atom_cutoffs_vs_position,
@@ -54,10 +56,10 @@ app.layout = dbc.Container(
                         dcc.Slider(
                             id="num-atoms-slider",
                             min=1,
-                            max=10,
+                            max=32,
                             step=1,
-                            value=5,
-                            marks={i: str(i) for i in range(1, 11)},
+                            value=8,
+                            marks={i: str(i) for i in range(1, 8,)}|{i: str(i) for i in range(8,32,4)},
                             tooltip={"placement": "bottom", "always_visible": True},
                             updatemode="drag",
                         ),
@@ -78,10 +80,10 @@ app.layout = dbc.Container(
                         dcc.Slider(
                             id="max-neighbors-slider",
                             min=0.5,
-                            max=10,
-                            step=0.5,
+                            max=16,
+                            step=0.25,
                             value=2.0,
-                            marks={i: str(i) for i in range(0, 11, 2)},
+                            marks={i: str(i) for i in range(0, 16, 2)},
                             tooltip={"placement": "bottom", "always_visible": True},
                             updatemode="drag",
                         ),
@@ -116,7 +118,7 @@ app.layout = dbc.Container(
                             min=0.01,
                             max=1.0,
                             step=0.01,
-                            value=0.1,
+                            value=0.2,
                             marks={i * 0.2: str(i * 0.2) for i in range(0, 6)},
                             tooltip={"placement": "bottom", "always_visible": True},
                             updatemode="drag",
@@ -211,6 +213,23 @@ def compute_cutoff_curve(
     y_positions = np.linspace(0, 10, 101)
     weight_width = None if weight_width == 0 else weight_width
     options = make_neighbor_options(host_cutoff)
+    nl_cutoff = host_cutoff if host_cutoff + 1e-9 < GLOBAL_CUTOFF else None
+    special_cutoffs = []
+    central_cutoffs = []
+    for y in y_positions:
+        atoms = create_atom_configuration(num_atoms, float(y), seed=seed)
+        _, centers, edge_distances, _, num_nodes = atoms_to_tensors(atoms, options)
+        rbar = get_adaptive_cutoffs(
+            centers,
+            edge_distances,
+            max_neighbors,
+            num_nodes,
+            max_cutoff=GLOBAL_CUTOFF,
+            cutoff_width=cutoff_width,
+            nl_cutoff=nl_cutoff,
+        )
+        #special_cutoffs.append(rbar[SPECIAL_ATOM_INDEX].item())
+        central_cutoffs.append(rbar[0].item())
     cutoffs_vs_y = compute_special_atom_cutoffs_vs_position(
         num_atoms,
         y_positions,
@@ -223,7 +242,12 @@ def compute_cutoff_curve(
         weight_width=weight_width,
         max_cutoff=GLOBAL_CUTOFF,
     )
-    return {"y_positions": y_positions.tolist(), "cutoffs": cutoffs_vs_y.tolist()}
+    
+    return {
+        "y_positions": y_positions.tolist(),
+        "central_cutoffs_old": cutoffs_vs_y,
+        "central_cutoffs": central_cutoffs,
+    }
 
 
 @app.callback(
@@ -266,24 +290,39 @@ def update_visualization(
     options = make_neighbor_options(host_cutoff)
     weight_width = None if weight_width == 0 else weight_width
 
-    # Compute adaptive cutoffs for all atoms (single computation)
-    all_cutoffs, eff_num_neighbors, probe_cutoffs, cutoff_weights = (
-        compute_adaptive_cutoff(
-            atoms,
-            options,
-            num_neighbors_adaptive=max_neighbors,
-            cutoff_width=cutoff_width,
-            probe_spacing=probe_spacing,
-            weight_width=weight_width,
-            max_cutoff=GLOBAL_CUTOFF,
-            atom_index=0, #SPECIAL_ATOM_INDEX,
-            return_all_cutoffs=True,
-            return_weights=True,
-        )
+    # Diagnostic curves (n(r) and Gaussian weights) from the legacy grid-based
+    # implementation, used for the NEF panel only.
+    _, eff_num_neighbors, probe_cutoffs, cutoff_weights = compute_adaptive_cutoff(
+        atoms,
+        options,
+        num_neighbors_adaptive=max_neighbors,
+        cutoff_width=cutoff_width,
+        probe_spacing=probe_spacing,
+        weight_width=weight_width,
+        max_cutoff=GLOBAL_CUTOFF,
+        atom_index=0, #SPECIAL_ATOM_INDEX,
+        return_all_cutoffs=True,
+        return_weights=True,
     )
 
-    # Extract special atom cutoff for the diagnostics shown below.
-    cutoff_value = all_cutoffs[0] #SPECIAL_ATOM_INDEX]
+    # Actual per-atom cutoffs via bisection on n_total(r) = num_neighbors_adaptive.
+    _, centers, edge_distances, _, num_nodes = atoms_to_tensors(atoms, options)
+    nl_cutoff = host_cutoff if host_cutoff + 1e-9 < GLOBAL_CUTOFF else None
+    all_cutoffs = (
+        get_adaptive_cutoffs(
+            centers,
+            edge_distances,
+            max_neighbors,
+            num_nodes,
+            max_cutoff=GLOBAL_CUTOFF,
+            cutoff_width=cutoff_width,
+            nl_cutoff=nl_cutoff,
+        )
+        .detach()
+        .cpu()
+        .numpy()
+    )
+    cutoff_value = float(all_cutoffs[0]) # SPECIAL_ATOM_INDEX])
 
     # Create atom visualization
     fig_atoms = go.Figure()
@@ -400,6 +439,7 @@ def update_visualization(
 
     # Create effective number of neighbors plot with dual y-axis
     fig_nef = go.Figure()
+    baseline = max_neighbors * (probe_cutoffs/GLOBAL_CUTOFF)**3
 
     # Primary y-axis: Effective number of neighbors
     fig_nef.add_trace(
@@ -410,6 +450,18 @@ def update_visualization(
             line=dict(color="rgba(0, 100, 0, 0.4)", width=2),
             marker=dict(color="darkgreen", size=8, line=dict(color="white", width=1)),
             name="Effective # Neighbors",
+            yaxis="y",
+        )
+    )
+
+    # Primary y-axis: Effective number of neighbors
+    fig_nef.add_trace(
+        go.Scatter(
+            x=probe_cutoffs,
+            y=eff_num_neighbors+baseline,
+            line_dash="dash",
+            line=dict(color="rgba(0, 100, 0, 0.4)", width=2),
+            name="Effective # Neighbors + Baseline",
             yaxis="y",
         )
     )
@@ -482,7 +534,8 @@ def update_visualization(
         )
     else:
         y_positions = np.array(curve_cache["y_positions"])
-        cutoffs_vs_y = np.array(curve_cache["cutoffs"])
+        cutoffs_vs_y = np.array(curve_cache["central_cutoffs_old"])
+        central_curve = np.array(curve_cache["central_cutoffs"])
 
         # Create cutoff vs position plot
         fig_cutoff_pos = go.Figure()
@@ -494,7 +547,20 @@ def update_visualization(
                 mode="lines+markers",
                 line=dict(color="rgba(100, 0, 200, 0.6)", width=2),
                 marker=dict(color="purple", size=6, line=dict(color="white", width=1)),
-                name="Cutoff vs Y Position",
+                name="Cutoff vs Y Position (old)",
+            )
+        )
+
+        fig_cutoff_pos.add_trace(
+            go.Scatter(
+                x=y_positions,
+                y=central_curve,
+                mode="lines+markers",
+                line=dict(color="rgba(0, 100, 200, 0.6)", width=2),
+                marker=dict(
+                    color="royalblue", size=6, line=dict(color="white", width=1)
+                ),
+                name="Central Atom Cutoff",
             )
         )
 
